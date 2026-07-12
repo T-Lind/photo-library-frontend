@@ -8,7 +8,7 @@ import {Card, CardContent, CardHeader, CardTitle} from "@/components/ui/card"
 import {Avatar, AvatarFallback, AvatarImage} from "@/components/ui/avatar"
 import {Dialog, DialogContent, DialogHeader, DialogTitle} from "@/components/ui/dialog"
 import {Label} from "@/components/ui/label"
-import api, {Person} from '@/lib/api'
+import api, {Person, personDisplayName} from '@/lib/api'
 import {toast} from "@/hooks/use-toast";
 
 export default function PeopleManagement() {
@@ -59,13 +59,17 @@ export default function PeopleManagement() {
     }
 
 
-    const handleDeletePerson = async (personId: number) => {
+    const handleDeletePerson = async (person: Person) => {
+        const label = personDisplayName(person)
+        if (!window.confirm(`Delete ${label}? They will be removed from ${person.photo_count} photo(s). This cannot be undone.`)) {
+            return
+        }
         try {
-            api.deletePerson(personId)
-            setPeople(people.filter(p => p.people_id !== personId))
+            await api.deletePerson(person.people_id)
+            setPeople(people.filter(p => p.people_id !== person.people_id))
             toast({
                 title: "Person deleted",
-                description: "The person has been successfully deleted.",
+                description: `${label} has been successfully deleted.`,
             })
             // eslint-disable-next-line @typescript-eslint/no-unused-vars
         } catch (error) {
@@ -80,13 +84,13 @@ export default function PeopleManagement() {
     const handleMergePeople = async () => {
         if (mergeSource && mergeTarget) {
             try {
-                const mergedPerson = await api.mergePeople(mergeSource.people_id, mergeTarget.people_id)
-                setPeople(people.filter(p => p.people_id !== mergeSource.people_id && p.people_id !== mergeTarget.people_id).concat(mergedPerson))
+                await api.mergePeople(mergeSource.people_id, mergeTarget.people_id)
+                await fetchPeople()
                 setMergeSource(null)
                 setMergeTarget(null)
                 toast({
                     title: "People merged",
-                    description: `${mergeSource.name} and ${mergeTarget.name} have been successfully merged.`,
+                    description: `${personDisplayName(mergeSource)} has been merged into ${personDisplayName(mergeTarget)}.`,
                 })
                 // eslint-disable-next-line @typescript-eslint/no-unused-vars
             } catch (error) {
@@ -109,10 +113,11 @@ export default function PeopleManagement() {
                         <CardHeader>
                             <CardTitle className="flex items-center space-x-2">
                                 <Avatar className="h-10 w-10">
-                                    <AvatarImage src={api.getPersonFaceUrl(person.people_id)} alt={person.name}/>
-                                    <AvatarFallback>{person.name.charAt(0)}</AvatarFallback>
+                                    <AvatarImage src={api.getPersonFaceUrl(person.people_id)}
+                                                 alt={personDisplayName(person)}/>
+                                    <AvatarFallback>{(person.name && person.name.charAt(0)) || person.people_id}</AvatarFallback>
                                 </Avatar>
-                                <span>{person.name}</span>
+                                <span>{personDisplayName(person)}</span>
                             </CardTitle>
                         </CardHeader>
                         <CardContent>
@@ -120,7 +125,7 @@ export default function PeopleManagement() {
                             <div className="mt-4 space-x-2">
                                 <Button onClick={() => handleEditPerson(person)}>Edit</Button>
                                 <Button variant="destructive"
-                                        onClick={() => handleDeletePerson(person.people_id)}>Delete</Button>
+                                        onClick={() => handleDeletePerson(person)}>Delete</Button>
                             </div>
                         </CardContent>
                     </Card>
@@ -162,7 +167,8 @@ export default function PeopleManagement() {
                             >
                                 <option value="">Select a person</option>
                                 {people.map(person => (
-                                    <option key={person.people_id} value={person.people_id}>{person.name}</option>
+                                    <option key={person.people_id}
+                                            value={person.people_id}>{personDisplayName(person)}</option>
                                 ))}
                             </select>
                         </div>
@@ -175,7 +181,8 @@ export default function PeopleManagement() {
                             >
                                 <option value="">Select a person</option>
                                 {people.map(person => (
-                                    <option key={person.people_id} value={person.people_id}>{person.name}</option>
+                                    <option key={person.people_id}
+                                            value={person.people_id}>{personDisplayName(person)}</option>
                                 ))}
                             </select>
                         </div>

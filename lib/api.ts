@@ -20,19 +20,31 @@ export interface Person {
 
 export interface Image {
     image_id: number;
-    date: string;
+    date: string | null;
     location: string;
     people_ids: number[];
     thumbnail_url: string;
 }
 
-export interface SearchParams {
-    query?: string;
-    start_date?: string;
-    end_date?: string;
-    people_ids?: number[];
-    page?: number;
-    per_page?: number;
+export interface ImagePerson {
+    people_id: number;
+    name: string;
+    face_image_url: string;
+}
+
+export interface ImageDetails extends Image {
+    image_url: string;
+    similar_url: string;
+    filename: string;
+    people: ImagePerson[];
+}
+
+export interface LibraryStats {
+    total_images: number;
+    total_people: number;
+    images_with_location: number;
+    earliest_date: string | null;
+    latest_date: string | null;
 }
 
 export interface SearchResults {
@@ -48,6 +60,11 @@ const api = {
         return response.data;
     },
 
+    getStats: async (): Promise<LibraryStats> => {
+        const response = await axios.get(`${API_BASE_URL}/stats`);
+        return response.data;
+    },
+
     getImageUrl: (imageId: number): string => {
         return `${API_BASE_URL}/images/${imageId}`;
     },
@@ -56,9 +73,18 @@ const api = {
         return `${API_BASE_URL}/images/${imageId}/thumbnail?size=${size}`;
     },
 
+    getImageDetails: async (imageId: number): Promise<ImageDetails> => {
+        const response = await axios.get(`${API_BASE_URL}/images/${imageId}/details`);
+        return response.data;
+    },
+
+    getSimilarImages: async (imageId: number, limit = 8): Promise<Image[]> => {
+        const response = await axios.get(`${API_BASE_URL}/images/${imageId}/similar`, {params: {limit}});
+        return response.data.results;
+    },
+
     getPeople: async (): Promise<Person[]> => {
         const response = await axios.get(`${API_BASE_URL}/people`);
-        console.log("Got people", response.data);
         return response.data;
     },
 
@@ -80,14 +106,24 @@ const api = {
         const response = await axios.post(`${API_BASE_URL}/people/merge`, {source_id: sourceId, target_id: targetId});
         return response.data;
     },
-    deletePerson(personId: number) {
-        axios.delete(`${API_BASE_URL}/people/${personId}`);
-        return;
+
+    deletePerson: async (personId: number, permanent = false): Promise<void> => {
+        await axios.delete(`${API_BASE_URL}/people/${personId}`, {params: {permanent}});
     },
-    loadDataset: async (data: { folder_path: string }) => {
-        const response = await axios.post(`${API_BASE_URL}/load-dataset`, data);
-        return response.data;
-    }
 };
 
 export default api;
+
+/** Human-friendly date, tolerating the API's null dates. */
+export function formatImageDate(date: string | null): string {
+    if (!date) return 'Unknown date';
+    const parsed = new Date(date);
+    return isNaN(parsed.getTime()) ? 'Unknown date' : parsed.toLocaleDateString();
+}
+
+/** Display name for a person, falling back to their id. */
+export function personDisplayName(person: { people_id: number; name: string } | undefined, peopleId?: number): string {
+    if (person?.name) return person.name;
+    const id = person?.people_id ?? peopleId;
+    return `Person ${id}`;
+}
