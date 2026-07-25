@@ -1,243 +1,403 @@
 'use client'
 
-import {useState, useEffect} from 'react'
-import {Input} from "@/components/ui/input"
-import {Button} from "@/components/ui/button"
-import {Card, CardContent} from "@/components/ui/card"
-import {Avatar, AvatarFallback, AvatarImage} from "@/components/ui/avatar"
-import {DateRangePicker} from "@/components/date-range-picker"
-import {Select, SelectContent, SelectItem, SelectTrigger, SelectValue} from "@/components/ui/select"
-import {Check, X} from "lucide-react"
-import {cn} from "@/lib/utils"
-import api, {SearchParams, Person, Image, SearchResults} from '@/lib/api'
-import FullImageView from '@/components/full-image-view'
-import {DateRange} from "react-day-picker"
-import {Switch} from "@/components/ui/switch"
-import {Label} from "@/components/ui/label"
-import {useRouter} from 'next/navigation'
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
+import { ImageUp, Search, SlidersHorizontal, X } from 'lucide-react'
+import { useRouter } from 'next/navigation'
+import { useCallback, useMemo, useRef, useState } from 'react'
+import type { DateRange } from 'react-day-picker'
 
-export default function PhotoManagementSystem() {
-    const [searchParams, setSearchParams] = useState<SearchParams>({
-        query: '',
-        page: 1,
-        per_page: 20
-    })
-    const [dateRange, setDateRange] = useState<DateRange | undefined>()
-    const [people, setPeople] = useState<Person[]>([])
-    const [selectedPeople, setSelectedPeople] = useState<Person[]>([])
-    const [searchResults, setSearchResults] = useState<SearchResults | null>(null)
-    const [selectedImage, setSelectedImage] = useState<Image | null>(null)
-    const [sortByDate, setSortByDate] = useState(false)
-    const [datasetFolder, setDatasetFolder] = useState('')  // New state for dataset folder path
-    const router = useRouter()
+import { DateRangePicker } from '@/components/date-range-picker'
+import { Lightbox } from '@/components/lightbox'
+import { PeoplePicker } from '@/components/people-picker'
+import { PhotoGrid } from '@/components/photo-grid'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
+import { Skeleton } from '@/components/ui/skeleton'
+import { Switch } from '@/components/ui/switch'
+import { toast } from '@/hooks/use-toast'
+import api, {
+  ApiError,
+  type Face,
+  type PeopleMode,
+  type Photo,
+  type SortOption,
+} from '@/lib/api'
+import { cn, formatCount } from '@/lib/utils'
 
-    useEffect(() => {
-        api.getPeople().then(setPeople)
-    }, [])
+const PER_PAGE = 60
 
-    const handleSearch = async (page = 1) => {
-        console.log("Searching with params", searchParams)
-        console.log("Date range", dateRange?.from?.toISOString(), dateRange?.to?.toISOString())
-        const results = await api.search({
-            ...searchParams,
-            start_date: dateRange?.from?.toISOString(),
-            end_date: dateRange?.to?.toISOString(),
-            people_ids: selectedPeople.map(p => p.people_id),
-            page,
-            per_page: 20
-        })
-        setSearchResults(results)
+interface Filters {
+  people: number[]
+  peopleMode: PeopleMode
+  range?: DateRange
+  hasLocation: boolean
+  untaggedOnly: boolean
+}
+
+const EMPTY: Filters = {
+  people: [],
+  peopleMode: 'any',
+  range: undefined,
+  hasLocation: false,
+  untaggedOnly: false,
+}
+
+export default function PhotosPage() {
+  const router = useRouter()
+  const [input, setInput] = useState('')
+  const [query, setQuery] = useState('')
+  const [filters, setFilters] = useState<Filters>(EMPTY)
+  const [sort, setSort] = useState<SortOption>('relevance')
+  const [showFilters, setShowFilters] = useState(false)
+  const [lightbox, setLightbox] = useState<number | null>(null)
+  const [uploadResults, setUploadResults] = useState<Photo[] | null>(null)
+  const fileInput = useRef<HTMLInputElement>(null)
+
+  const { data: stats } = useQuery({ queryKey: ['stats'], queryFn: api.stats })
+
+  const activeFilterCount =
+    filters.people.length +
+    (filters.range?.from ? 1 : 0) +
+    (filters.hasLocation ? 1 : 0) +
+    (filters.untaggedOnly ? 1 : 0)
+
+  const searchBody = useMemo(
+    () => ({
+      query: query || null,
+      people_ids: filters.people,
+      people_mode: filters.peopleMode,
+      start_date: filters.range?.from?.toISOString() ?? null,
+      // Include the whole end day, not just midnight on it.
+      end_date: filters.range?.to
+        ? new Date(new Date(filters.range.to).setHours(23, 59, 59, 999)).toISOString()
+        : null,
+      has_location: filters.hasLocation ? true : null,
+      untagged_only: filters.untaggedOnly,
+      sort,
+      per_page: PER_PAGE,
+    }),
+    [query, filters, sort],
+  )
+
+  const {
+    data,
+    isLoading,
+    isError,
+    error,
+    fetchNextPage,
+    hasNextPage,
+    isFetchingNextPage,
+  } = useInfiniteQuery({
+    queryKey: ['search', searchBody],
+    initialPageParam: 1,
+    queryFn: ({ pageParam }) => api.search({ ...searchBody, page: pageParam as number }),
+    getNextPageParam: (last) =>
+      last.page * last.per_page < last.total ? last.page + 1 : undefined,
+    enabled: uploadResults === null,
+  })
+
+  const photos = uploadResults ?? (data?.pages.flatMap((p) => p.results) ?? [])
+  const total = uploadResults ? uploadResults.length : (data?.pages[0]?.total ?? 0)
+  const tookMs = data?.pages[0]?.took_ms
+
+  const runSearch = useCallback(() => {
+    setUploadResults(null)
+    setQuery(input.trim())
+  }, [input])
+
+  const onUpload = async (file: File) => {
+    try {
+      const results = await api.searchByImage(file, PER_PAGE)
+      setUploadResults(results.results)
+      setLightbox(null)
+      toast({
+        title: 'Reverse image search',
+        description: `${formatCount(results.results.length, 'match', 'matches')} in ${results.took_ms}ms`,
+      })
+    } catch (e) {
+      toast({
+        title: 'Search failed',
+        description: e instanceof Error ? e.message : 'Unknown error',
+        variant: 'destructive',
+      })
     }
+  }
 
-    const handlePageChange = (newPage: number) => {
-        setSearchParams(prev => ({...prev, page: newPage}))
-        handleSearch(newPage)
+  const onSearchFace = async (face: Face) => {
+    try {
+      const { faces } = await api.searchFaces({ face_id: face.face_id, limit: 200 })
+      const ids = [...new Set(faces.map((f) => f.image_id))]
+      if (!ids.length) {
+        toast({ title: 'No other photos found with that face' })
+        return
+      }
+      // Reuse the photos already loaded, ordered by face similarity.
+      const known = new Map(photos.map((p) => [p.image_id, p]))
+      const matched = ids.map((id) => known.get(id)).filter((p): p is Photo => !!p)
+      setUploadResults(matched.length ? matched : photos.filter((p) => ids.includes(p.image_id)))
+      setLightbox(null)
+      toast({ title: `${formatCount(ids.length, 'photo')} with that face` })
+    } catch (e) {
+      toast({
+        title: 'Face search failed',
+        description: e instanceof Error ? e.message : 'Unknown error',
+        variant: 'destructive',
+      })
     }
+  }
 
-    const handlePersonSelect = (personId: string) => {
-        const person = people.find(p => p.people_id.toString() === personId)
-        if (person) {
-            setSelectedPeople(prev =>
-                prev.some(p => p.people_id === person.people_id)
-                    ? prev.filter(p => p.people_id !== person.people_id)
-                    : [...prev, person]
-            )
-        }
-    }
+  const notReady = stats && !stats.ready
 
-    // New handler for dataset ingestion
-    const handleLoadDataset = async () => {
-        if (!datasetFolder) return alert("Please enter a folder path.")
-        try {
-            const response = await api.loadDataset({folder_path: datasetFolder})
-            alert(`Dataset loaded successfully. Processed ${response.total_processed} images.`)
-        } catch (error) {
-            console.error(error)
-            alert('Failed to load dataset.')
-        }
-    }
-
-    const sortedResults = sortByDate && searchResults
-        ? {
-            ...searchResults,
-            results: [...searchResults.results].sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
-        }
-        : searchResults
-
-    return (
-        <div className="min-h-screen bg-orange-50 font-sans">
-            <div className="container mx-auto p-8">
-                <h1 className="text-4xl font-bold mb-8 text-orange-800">Photo Management System</h1>
-                <Button onClick={() => router.push('/people-management')} className="mb-4">Manage People</Button>
-
-                {/* Search Section */}
-                <div className="space-y-4">
-                    <Input
-                        placeholder="Search photos..."
-                        value={searchParams.query}
-                        onChange={(e) => setSearchParams(prev => ({...prev, query: e.target.value}))}
-                        className="bg-white"
-                    />
-                    <div className="flex space-x-4">
-                        <DateRangePicker dateRange={dateRange} setDateRange={setDateRange} className="w-[300px]"/>
-                        <Select onValueChange={handlePersonSelect}>
-                            <SelectTrigger className="w-[300px]">
-                                <SelectValue placeholder="Select people..."/>
-                            </SelectTrigger>
-                            <SelectContent>
-                                {people.map((person) => (
-                                    <SelectItem key={person.people_id} value={person.people_id.toString()}>
-                                        <div className="flex items-center">
-                                            <Avatar className="h-12 w-12 mr-3">
-                                                <AvatarImage src={api.getPersonFaceUrl(person.people_id)}
-                                                             alt={person.name || `Person ${person.people_id}`}/>
-                                                <AvatarFallback>{(person.name && person.name.charAt(0)) || person.people_id}</AvatarFallback>
-                                            </Avatar>
-                                            <span
-                                                className="flex-grow">{person.name || `Person ${person.people_id}`}</span>
-                                            <Check
-                                                className={cn(
-                                                    "ml-auto h-4 w-4",
-                                                    selectedPeople.some(p => p.people_id === person.people_id) ? "opacity-100" : "opacity-0"
-                                                )}
-                                            />
-                                        </div>
-                                    </SelectItem>
-                                ))}
-                            </SelectContent>
-                        </Select>
-                        <Button onClick={() => handleSearch()}
-                                className="bg-orange-600 hover:bg-orange-700 text-white">Search</Button>
-                    </div>
-                    {selectedPeople.length > 0 && (
-                        <div className="flex flex-wrap gap-2 mt-2">
-                            {selectedPeople.map(person => (
-                                <div key={person.people_id}
-                                     className="flex items-center bg-orange-200 rounded-full px-3 py-1">
-                                    <Avatar className="h-8 w-8 mr-2">
-                                        <AvatarImage src={api.getPersonFaceUrl(person.people_id)}
-                                                     alt={person.name || `Person ${person.people_id}`}/>
-                                        <AvatarFallback>{(person.name && person.name.charAt(0)) || person.people_id}</AvatarFallback>
-                                    </Avatar>
-                                    <span>{person.name || `Person ${person.people_id}`}</span>
-                                    <Button
-                                        variant="ghost"
-                                        size="sm"
-                                        className="ml-2 h-5 w-5 p-0"
-                                        onClick={() => handlePersonSelect(person.people_id.toString())}
-                                    >
-                                        <X className="h-3 w-3"/>
-                                    </Button>
-                                </div>
-                            ))}
-                        </div>
-                    )}
-                    <div className="flex items-center space-x-2">
-                        <Switch id="sort-by-date" checked={sortByDate} onCheckedChange={setSortByDate}/>
-                        <Label htmlFor="sort-by-date">Sort by date (newest first)</Label>
-                    </div>
-                </div>
-
-                {sortedResults && (
-                    <div className="mt-8">
-                        <h2 className="text-2xl font-semibold mb-4 text-orange-800">Search Results</h2>
-                        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
-                            {sortedResults.results.map((image: Image) => (
-                                <Card key={image.image_id} className="overflow-hidden cursor-pointer"
-                                      onClick={() => setSelectedImage(image)}>
-                                    <CardContent className="p-0">
-                                        <img
-                                            src={api.getThumbnailUrl(image.image_id)}
-                                            alt={`Photo from ${image.date}`}
-                                            className="w-full h-48 object-cover"
-                                        />
-                                        <div className="p-4">
-                                            <p className="text-sm text-gray-500">{new Date(image.date).toLocaleDateString()}</p>
-                                            <p className="text-sm text-gray-500">{image.location}</p>
-                                            <div className="flex mt-2 space-x-1">
-                                                {image.people_ids.map((peopleId) => {
-                                                    const person = people.find(p => p.people_id === peopleId)
-                                                    return person ? (
-                                                        <Avatar key={peopleId} className="h-10 w-10">
-                                                            <AvatarImage src={api.getPersonFaceUrl(peopleId)}
-                                                                         alt={person.name || `Person ${peopleId}`}/>
-                                                            <AvatarFallback>{(person.name && person.name.charAt(0)) || peopleId}</AvatarFallback>
-                                                        </Avatar>
-                                                    ) : null
-                                                })}
-                                            </div>
-                                        </div>
-                                    </CardContent>
-                                </Card>
-                            ))}
-                        </div>
-                        <div className="mt-4 flex justify-center space-x-2">
-                            <Button
-                                onClick={() => handlePageChange(sortedResults.page - 1)}
-                                disabled={sortedResults.page === 1}
-                            >
-                                Previous
-                            </Button>
-                            <span
-                                className="py-2">Page {sortedResults.page} of {Math.ceil(sortedResults.total / sortedResults.per_page)}</span>
-                            <Button
-                                onClick={() => handlePageChange(sortedResults.page + 1)}
-                                disabled={sortedResults.page * sortedResults.per_page >= sortedResults.total}
-                            >
-                                Next
-                            </Button>
-                        </div>
-                    </div>
-                )}
-
-                <br></br>
-                {/* New Dataset Ingestion Section */}
-                <div className="mt-8">
-                    <h2 className="text-2xl font-semibold mb-4 text-orange-800">Load Dataset</h2>
-                    <p className="text-gray-600 mb-4">Load a new dataset of images from a folder on your computer. This
-                        is a one-time action - unfortunately, we don&apos;t have a feature to add new photos. You&apos;d
-                        need to delete the <code>photos</code> folder under <code>data</code>.</p>
-                    <p className="text-gray-600 mb-4"> It&apos;ll take a
-                        while to load - look at the backend logs in Docker for the progress bar.</p>
-                    <div className="flex space-x-4 items-center">
-                        <Input
-                            placeholder="Enter absolute folder path"
-                            value={datasetFolder}
-                            onChange={(e) => setDatasetFolder(e.target.value)}
-                            className="w-full"
-                        />
-                        <Button onClick={handleLoadDataset} className="bg-blue-600 hover:bg-blue-700 text-white">Load
-                            Dataset</Button>
-                    </div>
-                </div>
-            </div>
-            {selectedImage && (
-                <FullImageView
-                    image={selectedImage}
-                    onClose={() => setSelectedImage(null)}
-                    showDate={true}
-                />
+  return (
+    <div className="py-6">
+      {/* --- search bar --------------------------------------------------- */}
+      <div className="sticky top-14 z-30 -mx-4 mb-4 bg-background/85 px-4 py-3 backdrop-blur sm:-mx-6 sm:px-6">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="relative min-w-[240px] flex-1">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              onKeyDown={(e) => e.key === 'Enter' && runSearch()}
+              placeholder="Describe a photo — “kids on the beach at sunset”"
+              className="h-10 pl-9 pr-9"
+              aria-label="Search photos"
+            />
+            {input && (
+              <button
+                type="button"
+                aria-label="Clear search"
+                onClick={() => {
+                  setInput('')
+                  setQuery('')
+                  setUploadResults(null)
+                }}
+                className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-muted-foreground hover:text-foreground"
+              >
+                <X className="h-4 w-4" />
+              </button>
             )}
+          </div>
+
+          <Button onClick={runSearch} className="h-10">
+            Search
+          </Button>
+
+          <input
+            ref={fileInput}
+            type="file"
+            accept="image/*"
+            className="hidden"
+            onChange={(e) => {
+              const file = e.target.files?.[0]
+              if (file) onUpload(file)
+              e.target.value = ''
+            }}
+          />
+          <Button
+            variant="outline"
+            className="h-10 gap-2"
+            onClick={() => fileInput.current?.click()}
+            title="Find photos that look like an image you upload"
+          >
+            <ImageUp className="h-4 w-4" />
+            <span className="hidden sm:inline">By image</span>
+          </Button>
+
+          <Button
+            variant={showFilters || activeFilterCount ? 'secondary' : 'outline'}
+            className="h-10 gap-2"
+            onClick={() => setShowFilters((v) => !v)}
+            aria-expanded={showFilters}
+          >
+            <SlidersHorizontal className="h-4 w-4" />
+            <span className="hidden sm:inline">Filters</span>
+            {activeFilterCount > 0 && <Badge variant="accent">{activeFilterCount}</Badge>}
+          </Button>
+
+          <Select value={sort} onValueChange={(v) => setSort(v as SortOption)}>
+            <SelectTrigger className="h-10 w-[150px]">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="relevance">Best match</SelectItem>
+              <SelectItem value="date_desc">Newest first</SelectItem>
+              <SelectItem value="date_asc">Oldest first</SelectItem>
+              <SelectItem value="added_desc">Recently added</SelectItem>
+              <SelectItem value="random">Shuffle</SelectItem>
+            </SelectContent>
+          </Select>
         </div>
-    )
+
+        {showFilters && (
+          <div className="mt-3 flex flex-wrap items-center gap-3 rounded-lg border bg-card p-3">
+            <PeoplePicker
+              selected={filters.people}
+              onChange={(people) => setFilters((f) => ({ ...f, people }))}
+            />
+            {filters.people.length > 1 && (
+              <div className="flex items-center gap-2">
+                <Switch
+                  id="people-mode"
+                  checked={filters.peopleMode === 'all'}
+                  onCheckedChange={(checked) =>
+                    setFilters((f) => ({ ...f, peopleMode: checked ? 'all' : 'any' }))
+                  }
+                />
+                <Label htmlFor="people-mode" className="text-sm font-normal">
+                  All together
+                </Label>
+              </div>
+            )}
+
+            <DateRangePicker
+              dateRange={filters.range}
+              setDateRange={(range) => setFilters((f) => ({ ...f, range }))}
+              className="w-auto"
+            />
+
+            <div className="flex items-center gap-2">
+              <Switch
+                id="has-location"
+                checked={filters.hasLocation}
+                onCheckedChange={(hasLocation) => setFilters((f) => ({ ...f, hasLocation }))}
+              />
+              <Label htmlFor="has-location" className="text-sm font-normal">
+                Has location
+              </Label>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <Switch
+                id="untagged"
+                checked={filters.untaggedOnly}
+                onCheckedChange={(untaggedOnly) => setFilters((f) => ({ ...f, untaggedOnly }))}
+              />
+              <Label htmlFor="untagged" className="text-sm font-normal">
+                Unidentified faces
+              </Label>
+            </div>
+
+            {activeFilterCount > 0 && (
+              <Button variant="ghost" size="sm" onClick={() => setFilters(EMPTY)}>
+                Reset
+              </Button>
+            )}
+          </div>
+        )}
+
+        <p className="mt-2 h-5 text-xs text-muted-foreground">
+          {uploadResults ? (
+            <span className="flex items-center gap-2">
+              Showing visual matches for your upload.
+              <button
+                className="underline underline-offset-2"
+                onClick={() => setUploadResults(null)}
+              >
+                Back to search
+              </button>
+            </span>
+          ) : isLoading ? (
+            'Searching…'
+          ) : total > 0 ? (
+            `${total.toLocaleString()} ${total === 1 ? 'photo' : 'photos'}${
+              tookMs !== undefined ? ` · ${tookMs.toFixed(0)}ms` : ''
+            }`
+          ) : (
+            ''
+          )}
+        </p>
+      </div>
+
+      {/* --- results ------------------------------------------------------ */}
+      {notReady && (
+        <EmptyState
+          title="No photos indexed yet"
+          body="Point photolib at a folder and it will index it in the background."
+          action={<Button onClick={() => router.push('/library')}>Index a folder</Button>}
+        />
+      )}
+
+      {isError && !notReady && (
+        <EmptyState
+          title="Could not reach the library"
+          body={error instanceof ApiError ? error.message : 'Unknown error'}
+        />
+      )}
+
+      {isLoading && !notReady && (
+        <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4 lg:grid-cols-6">
+          {Array.from({ length: 18 }).map((_, i) => (
+            <Skeleton key={i} className="aspect-[4/3]" />
+          ))}
+        </div>
+      )}
+
+      {!isLoading && !isError && photos.length === 0 && !notReady && (
+        <EmptyState
+          title="Nothing matched"
+          body={
+            query
+              ? `No photos match “${query}”. Try describing the scene differently, or clear the filters.`
+              : 'No photos match these filters.'
+          }
+          action={
+            activeFilterCount > 0 ? (
+              <Button variant="outline" onClick={() => setFilters(EMPTY)}>
+                Clear filters
+              </Button>
+            ) : undefined
+          }
+        />
+      )}
+
+      {photos.length > 0 && (
+        <PhotoGrid
+          photos={photos}
+          onOpen={setLightbox}
+          onLoadMore={fetchNextPage}
+          hasMore={!uploadResults && !!hasNextPage}
+          loadingMore={isFetchingNextPage}
+        />
+      )}
+
+      {lightbox !== null && (
+        <Lightbox
+          photos={photos}
+          index={lightbox}
+          onIndexChange={setLightbox}
+          onClose={() => setLightbox(null)}
+          onSearchFace={onSearchFace}
+          onOpenPerson={(personId) => router.push(`/people/${personId}`)}
+        />
+      )}
+    </div>
+  )
+}
+
+function EmptyState({
+  title,
+  body,
+  action,
+}: {
+  title: string
+  body: string
+  action?: React.ReactNode
+}) {
+  return (
+    <div className={cn('mx-auto max-w-md py-24 text-center')}>
+      <h2 className="text-lg font-semibold">{title}</h2>
+      <p className="mt-2 text-sm text-muted-foreground">{body}</p>
+      {action && <div className="mt-6 flex justify-center">{action}</div>}
+    </div>
+  )
 }
