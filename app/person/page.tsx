@@ -3,8 +3,8 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowLeft, Check, Sparkles, Trash2, X } from 'lucide-react'
 import Link from 'next/link'
-import { useParams, useRouter } from 'next/navigation'
-import { useState } from 'react'
+import { useRouter, useSearchParams } from 'next/navigation'
+import { Suspense, useState } from 'react'
 
 import { Lightbox } from '@/components/lightbox'
 import { PhotoGrid } from '@/components/photo-grid'
@@ -18,9 +18,8 @@ import { formatCount, initials, personLabel } from '@/lib/utils'
 
 const PER_PAGE = 60
 
-export default function PersonPage() {
-  const params = useParams<{ id: string }>()
-  const personId = Number(params.id)
+function PersonPageInner() {
+  const personId = Number(useSearchParams().get('id'))
   const router = useRouter()
   const queryClient = useQueryClient()
   const [lightbox, setLightbox] = useState<number | null>(null)
@@ -247,9 +246,23 @@ export default function PersonPage() {
           index={lightbox}
           onIndexChange={setLightbox}
           onClose={() => setLightbox(null)}
-          onOpenPerson={(id) => router.push(`/people/${id}`)}
+          onOpenPerson={(id) => router.push(`/person?id=${id}`)}
         />
       )}
     </div>
+  )
+}
+
+/**
+ * `useSearchParams` suspends during prerender, so the page needs a boundary
+ * to be statically exportable. The person id lives in the query string
+ * rather than a route segment for the same reason: `output: 'export'` has no
+ * way to enumerate dynamic segments for ids that only exist at runtime.
+ */
+export default function PersonPage() {
+  return (
+    <Suspense fallback={<Skeleton className="mt-10 h-24 w-full max-w-sm" />}>
+      <PersonPageInner />
+    </Suspense>
   )
 }

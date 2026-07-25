@@ -5,36 +5,40 @@ private photo library with natural-language search and face recognition.
 
 ## Running it
 
-The UI needs the photolib API running. By default it looks for it at
-`http://localhost:8000`.
+Most people never run this repository directly — the desktop build of
+[photolib](https://github.com/T-Lind/photo-library) bundles it, and the Python
+backend serves it. This is for working on the UI itself.
 
 ```bash
 npm install
-cp .env.example .env.local     # adjust if the API is somewhere else
-npm run dev                    # http://localhost:3000
+npm run dev        # http://localhost:3000, proxying /api to localhost:8000
 ```
 
-Production:
+The dev server proxies `/api` to the backend, so the browser only ever makes
+same-origin requests — the same shape as the packaged app, and CORS never
+enters the picture. Point it somewhere else with `PHOTOLIB_API_URL`.
+
+### Building
 
 ```bash
-npm run build && npm start
+npm run build          # Node server (standalone output)
+npm run build:export   # static files in out/, served by the Python backend
 ```
+
+`build:export` is what the desktop build uses. It emits plain static files,
+which is why the person page takes its id from the query string
+(`/person?id=3`) rather than a route segment: a static export cannot enumerate
+ids that only exist at runtime.
+
+Set `NEXT_PUBLIC_API_BASE_URL` only when the browser must reach a backend on a
+different host — viewing the library from a phone, say. It is baked into the
+client bundle at build time, so changing it means rebuilding.
 
 Or with Docker:
 
 ```bash
-docker build --build-arg NEXT_PUBLIC_API_BASE_URL=http://localhost:8000 -t photolib-ui .
+docker build -t photolib-ui .
 docker run -p 3000:3000 photolib-ui
-```
-
-`NEXT_PUBLIC_API_BASE_URL` is read at **build** time, because it ends up in the
-client bundle. Setting it only at container start has no effect. It accepts
-either `http://host:8000` or `http://host:8000/api/v1`.
-
-Make sure the API allows this origin:
-
-```bash
-PHOTO_CORS_ORIGINS=http://localhost:3000 python run.py
 ```
 
 ## What's here
@@ -64,6 +68,12 @@ PHOTO_CORS_ORIGINS=http://localhost:3000 python run.py
 container width using each photo's real aspect ratio, and only rows near the
 viewport are mounted. Scrolling a 200k-photo library otherwise accumulates
 every `<img>` it ever rendered until the tab dies.
+
+**No web font, no telemetry.** The UI uses a system font stack rather than
+`next/font/google`, so the build works offline and nothing contacts a font
+CDN. Next.js telemetry is disabled in every build script. For an app whose
+premise is that nothing leaves your machine, both of those have to be true
+rather than nearly true.
 
 **Plain `<img>`, deliberately.** `next/image` would proxy already-optimised
 WebP thumbnails from a local backend through Next's optimiser for no benefit,

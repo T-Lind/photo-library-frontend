@@ -1,11 +1,8 @@
 import type { Metadata, Viewport } from 'next'
-import { Inter } from 'next/font/google'
 
 import { AppShell } from '@/components/app-shell'
 import { Providers } from './providers'
 import './globals.css'
-
-const inter = Inter({ subsets: ['latin'], variable: '--font-sans' })
 
 export const metadata: Metadata = {
   title: 'photolib',
@@ -24,7 +21,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
     // suppressHydrationWarning: next-themes sets the class on <html> before
     // React hydrates, which is the point — it avoids a light-mode flash.
     <html lang="en" suppressHydrationWarning>
-      <body className={`${inter.variable} font-sans`}>
+      <body>
         <Providers>
           <AppShell>{children}</AppShell>
         </Providers>

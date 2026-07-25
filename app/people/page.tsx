@@ -164,7 +164,7 @@ export default function PeoplePage() {
               }
             >
               <Link
-                href={`/people/${person.person_id}`}
+                href={`/person?id=${person.person_id}`}
                 className={cn('block aspect-square bg-muted', isMergeTarget && 'pointer-events-none')}
               >
                 {person.cover_face_id >= 0 ? (

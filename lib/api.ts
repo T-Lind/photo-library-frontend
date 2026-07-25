@@ -7,13 +7,25 @@
  * something better than "request failed".
  */
 
-const RAW_BASE =
-  process.env.NEXT_PUBLIC_API_BASE_URL?.replace(/\/+$/, '') || 'http://localhost:8000'
+const RAW_BASE = process.env.NEXT_PUBLIC_API_BASE_URL?.replace(/\/+$/, '') ?? ''
 
-// Accept either "http://host:8000" or "http://host:8000/api/v1" in the env
-// var — the old default pointed at a port the dev server never used, which
-// meant a fresh checkout could not talk to its own backend.
-export const API_BASE = RAW_BASE.endsWith('/api/v1') ? RAW_BASE : `${RAW_BASE}/api/v1`
+/**
+ * Default to a same-origin relative path.
+ *
+ * In the packaged app the Python backend serves this UI, so `/api/v1` is
+ * simply the same server. In split development the dev server proxies
+ * `/api/*` to the backend (see next.config.mjs). Either way the browser
+ * makes a same-origin request and CORS is never involved.
+ *
+ * Setting NEXT_PUBLIC_API_BASE_URL overrides this — useful when pointing a
+ * browser at a backend on another machine. It accepts either
+ * "http://host:8000" or "http://host:8000/api/v1".
+ */
+export const API_BASE = !RAW_BASE
+  ? '/api/v1'
+  : RAW_BASE.endsWith('/api/v1')
+    ? RAW_BASE
+    : `${RAW_BASE}/api/v1`
 
 export class ApiError extends Error {
   constructor(
@@ -39,6 +51,17 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     throw new ApiError(
       `Cannot reach the photolib API at ${API_BASE}. Is the backend running?`,
       0,
+    )
+  }
+
+  if (response.status === 404 && response.headers.get('content-type')?.includes('text/html')) {
+    // Same-origin path resolved to the UI's own HTML rather than the API —
+    // almost always a dev server started without the backend behind it.
+    throw new ApiError(
+      `${path} returned HTML instead of JSON. The API does not appear to be ` +
+        `behind ${API_BASE}; start the photolib backend, or set ` +
+        `NEXT_PUBLIC_API_BASE_URL to point at it.`,
+      404,
     )
   }
 

@@ -377,7 +377,7 @@ export default function PhotosPage() {
           onIndexChange={setLightbox}
           onClose={() => setLightbox(null)}
           onSearchFace={onSearchFace}
-          onOpenPerson={(personId) => router.push(`/people/${personId}`)}
+          onOpenPerson={(personId) => router.push(`/person?id=${personId}`)}
         />
       )}
     </div>

@@ -9,6 +9,15 @@ const config: Config = {
   ],
   theme: {
   	extend: {
+  		fontFamily: {
+  			// A system stack rather than a downloaded webfont: the build
+  			// works offline and the app never contacts a font CDN.
+  			sans: [
+  				'ui-sans-serif', 'system-ui', '-apple-system', 'Segoe UI',
+  				'Roboto', 'Helvetica Neue', 'Arial', 'sans-serif',
+  				'Apple Color Emoji', 'Segoe UI Emoji',
+  			],
+  		},
   		colors: {
   			background: 'hsl(var(--background))',
   			foreground: 'hsl(var(--foreground))',
